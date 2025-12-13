@@ -1,24 +1,111 @@
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
 #include "nvs_flash.h"
 
-// 1. Incluimos hardware_defs.h (Aquí viven DFPLAYER_TX_PIN y RX_PIN)
 #include "hardware_defs.h" 
-// 2. Incluimos nuestra libreria del componente
 #include "dfplayer.h"
 #include "io_driver.h"
 #include "storage_manager.h"
 #include "web_server.h"
 
-// 3. Definimos la etiqueta TAG (Esto faltaba y causaba el primer error)
 static const char *TAG = "MAIN_APP";
+
+// Variable global para eventos (pública para que web_server la vea)
+evento_t mis_eventos[MAX_EVENTOS];
+
+// Estado del sistema
+static int evento_activo_id = -1; // -1 significa que no hay evento corriendo
+
+// Convierte Hora:Minuto a "minutos totales desde medianoche"
+int get_minutes_from_midnight(int h, int m) {
+    return (h * 60) + m;
+}
+
+// --- EL CEREBRO DEL SISTEMA ---
+void check_system_status(void) {
+    time_t now;
+    struct tm timeinfo;
+    time(&now);
+    localtime_r(&now, &timeinfo);
+
+    // Si no tenemos hora válida (año < 2020), no hacemos nada
+    if (timeinfo.tm_year < (2020 - 1900)) return;
+
+    int current_mins = get_minutes_from_midnight(timeinfo.tm_hour, timeinfo.tm_min);
+    
+    bool match_found = false;
+    int active_index = -1;
+
+    // Recorremos todos los eventos
+    for (int i = 0; i < MAX_EVENTOS; i++) {
+        if (!mis_eventos[i].activo) continue;
+
+        int start_mins = get_minutes_from_midnight(mis_eventos[i].h_inicio, mis_eventos[i].m_inicio);
+        int end_mins = get_minutes_from_midnight(mis_eventos[i].h_fin, mis_eventos[i].m_fin);
+        
+        bool inside_range = false;
+
+        if (start_mins < end_mins) {
+            // Caso Normal (Ej: 07:00 a 08:00)
+            if (current_mins >= start_mins && current_mins < end_mins) {
+                inside_range = true;
+            }
+        } else {
+            // Caso "Cruce de Medianoche" (Ej: 22:00 a 06:00)
+            if (current_mins >= start_mins || current_mins < end_mins) {
+                inside_range = true;
+            }
+        }
+
+        if (inside_range) {
+            match_found = true;
+            active_index = i;
+            break; // Prioridad: El primer evento que encontremos gana
+        }
+    }
+
+    // --- ACCIONES DE HARDWARE ---
+    
+    if (match_found) {
+        // ¿Es un evento nuevo o el mismo que ya estaba sonando?
+        if (evento_activo_id != active_index) {
+            ESP_LOGW(TAG, "¡ACTIVANDO EVENTO #%d!", active_index);
+            evento_activo_id = active_index;
+
+            // 1. Activar Relés
+            for(int r=0; r<4; r++) {
+                io_set_relay_state(r, mis_eventos[active_index].relays[r]);
+            }
+
+            // 2. Reproducir Audio (Si track_id > 0)
+            uint8_t track = mis_eventos[active_index].track_id;
+            if (track > 0) {
+                ESP_LOGI(TAG, "Reproduciendo pista %d", track);
+                dfplayer_play_track(track);
+            }
+        }
+        
+    } else {
+        // No hay eventos activos ahora
+        if (evento_activo_id != -1) {
+            ESP_LOGW(TAG, "Finalizo el evento anterior. Apagando todo.");
+            
+            // Apagar todo
+            for(int r=0; r<4; r++) io_set_relay_state(r, false);
+            dfplayer_stop(); // <-- Ahora sí existe esta función
+            
+            evento_activo_id = -1;
+        }
+    }
+}
 
 void app_main(void)
 {
-    // Inicializar NVS
+    // 1. INICIALIZACIÓN DE SISTEMA (NVS)
     esp_err_t ret = nvs_flash_init();
     if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
       ESP_ERROR_CHECK(nvs_flash_erase());
@@ -26,92 +113,56 @@ void app_main(void)
     }
     ESP_ERROR_CHECK(ret);
 
+    // 2. INICIALIZAR ALMACENAMIENTO (SPIFFS)
     if (storage_init() != ESP_OK) {
         ESP_LOGE(TAG, "Fallo critico en Storage");
-        return;
+        return; 
     }
 
-    // --- TEST DE PERSISTENCIA ---
-    static evento_t mis_eventos[MAX_EVENTOS];
-
-    // Intentamos cargar eventos existentes
+    // 3. CARGAR DATOS
     if (storage_load_events(mis_eventos, MAX_EVENTOS) == ESP_OK) {
-        ESP_LOGI(TAG, "¡Eventos cargados de memoria!");
-        ESP_LOGI(TAG, "Evento 0 Nombre: %s", mis_eventos[0].nombre);
-        ESP_LOGI(TAG, "Evento 0 Hora: %d:%d", mis_eventos[0].hora, mis_eventos[0].minuto);
-        
-        // Modificamos el evento para ver si cambia en el siguiente reinicio
-        mis_eventos[0].minuto++; 
-        ESP_LOGW(TAG, "Sumando 1 minuto y guardando de nuevo...");
-        storage_save_events(mis_eventos, MAX_EVENTOS);
-
+        ESP_LOGI(TAG, "Base de datos de eventos cargada.");
     } else {
-        ESP_LOGW(TAG, "No hay datos guardados (Primera vez). Creando defaults...");
-        
-        // Limpiamos la basura de la memoria RAM
+        ESP_LOGW(TAG, "Memoria vacia. Inicializando defaults...");
         memset(mis_eventos, 0, sizeof(mis_eventos));
-
-        // Creamos un evento de prueba
-        sprintf(mis_eventos[0].nombre, "Evento Prueba");
-        mis_eventos[0].activo = true;
-        mis_eventos[0].hora = 7;
-        mis_eventos[0].minuto = 0;
-        
-        // Guardamos
         storage_save_events(mis_eventos, MAX_EVENTOS);
     }
 
+    // 4. INICIALIZAR HARDWARE
+    io_driver_init(); 
+    
+    dfplayer_init(DFPLAYER_TX_PIN, DFPLAYER_RX_PIN);
+    vTaskDelay(2000 / portTICK_PERIOD_MS); 
+    dfplayer_set_volume(20); 
+    
+    // 5. INICIALIZAR COMUNICACIONES
     wifi_init_softap();
 
-    ESP_LOGI(TAG, "--- Iniciando Test de Hardware ---");
+    ESP_LOGI(TAG, "--- SISTEMA LISTO Y EN ESPERA ---");
 
-    // Inicializar DFPlayer
-    // El compilador busca estas constantes en hardware_defs.h
-    dfplayer_init(DFPLAYER_TX_PIN, DFPLAYER_RX_PIN);
-
-    // Esperar a que el modulo arranque
-    vTaskDelay(2000 / portTICK_PERIOD_MS);
-
-    // Configurar volumen
-    dfplayer_set_volume(20);
-    vTaskDelay(500 / portTICK_PERIOD_MS);
-
-    ESP_LOGI(TAG, "Reproduciendo pista 1...");
-    dfplayer_play_track(1);
-
-    io_driver_init();
-
-    ESP_LOGI(TAG, "--- Iniciando Secuencia de Prueba IO ---");
-
+    // 6. BUCLE PRINCIPAL
     while (1) {
-        vTaskDelay(10 / portTICK_PERIOD_MS);
-        ESP_LOGI(TAG, "Sistema activo... (Bucle principal)");
+        // Ejecutar lógica de alarmas
+        check_system_status();
 
-        bool armado = io_get_system_armed_state();
-        
-        if (armado) {
-            ESP_LOGI(TAG, "[SISTEMA ARMADO] Ejecutando secuencia...");
+        // Feedback visual en log (cada 5 seg)
+        static int contador_log = 0;
+        if (contador_log++ >= 5) {
+            time_t now;
+            struct tm timeinfo;
+            time(&now);
+            localtime_r(&now, &timeinfo);
             
-            // Efecto "Respiración" en LED Rojo
-            for (int i = 0; i <= 100; i+=10) {
-                io_set_led_intensity(LED_RED, i);
-                vTaskDelay(50 / portTICK_PERIOD_MS);
+            if (evento_activo_id != -1) {
+                 ESP_LOGI(TAG, "Reloj: %02d:%02d | [EVENTO %d ACTIVO]", 
+                          timeinfo.tm_hour, timeinfo.tm_min, evento_activo_id);
+            } else {
+                 ESP_LOGI(TAG, "Reloj: %02d:%02d | [Monitorizando...]", 
+                          timeinfo.tm_hour, timeinfo.tm_min);
             }
-            io_set_led_intensity(LED_RED, 0);
-
-            // Activar Relé 1 brevemente
-            io_set_relay_state(RELAY_1, true);
-            vTaskDelay(200 / portTICK_PERIOD_MS);
-            io_set_relay_state(RELAY_1, false);
-
-        } else {
-            ESP_LOGI(TAG, "[SISTEMA EN PAUSA] Esperando activacion por boton...");
-            // Prender LED Azul fijo para indicar Standby
-            io_set_led_intensity(LED_BLUE, 20);
-            vTaskDelay(500 / portTICK_PERIOD_MS);
-            io_set_led_intensity(LED_BLUE, 0);
+            contador_log = 0;
         }
-
-        vTaskDelay(5000 / portTICK_PERIOD_MS);
+        
+        vTaskDelay(1000 / portTICK_PERIOD_MS);
     }
 }

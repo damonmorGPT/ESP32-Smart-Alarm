@@ -15,6 +15,7 @@
 #define DFPLAYER_CMD_PLAY       0x0D
 #define DFPLAYER_CMD_PAUSE      0x0E
 #define DFPLAYER_CMD_FOLDER     0x0F // Reproducir carpeta especifica
+#define DFPLAYER_CMD_STOP       0x16
 
 /**
  * @brief Inicializa el puerto UART para el DFPlayer
@@ -43,5 +44,10 @@ void dfplayer_pause(void);
  * @brief Reanuda la reproducción
  */
 void dfplayer_resume(void);
+
+/**
+ * @brief Detiene la reproducción actual
+ */
+void dfplayer_stop(void);
 
 #endif // DFPLAYER_H

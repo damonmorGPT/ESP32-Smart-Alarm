@@ -11,6 +11,10 @@
 #include "esp_netif.h"
 #include "esp_mac.h"
 #include "esp_http_server.h"
+#include "io_driver.h"
+#include "cJSON.h"             // <--- Necesario para leer el JSON
+#include "storage_manager.h"   // <--- Necesario para la estructura evento_t
+#include <sys/time.h> // <--- Necesario para settimeofday
 
 static const char *TAG = "WEB_SERVER";
 
@@ -19,42 +23,37 @@ static const char *TAG = "WEB_SERVER";
 #define ESP_WIFI_CHANNEL   1
 #define MAX_STA_CONN       4
 
-/* --- MANEJADOR DE LA PÁGINA WEB (HTML) --- */
+// Importamos la variable global definida en main.c
+// IMPORTANTE: En main.c debes quitar la palabra "static" de esta variable
+extern evento_t mis_eventos[MAX_EVENTOS];
 
-// Este handler lee index.html de la memoria SPIFFS y lo envía al navegador
+/* --- 1. HANDLER: SERVIR HTML (GET /) --- */
 static esp_err_t root_get_handler(httpd_req_t *req)
 {
-    // 1. Abrir el archivo desde el sistema de archivos
     FILE* f = fopen("/spiffs/index.html", "r");
     if (f == NULL) {
-        ESP_LOGE(TAG, "No se pudo abrir /spiffs/index.html");
+        ESP_LOGE(TAG, "No se encuentra index.html");
         httpd_resp_send_404(req);
         return ESP_FAIL;
     }
 
-    // 2. Leer y enviar el archivo por partes (Chunks)
     char buffer[512];
     size_t chunksize;
-
     do {
         chunksize = fread(buffer, 1, sizeof(buffer), f);
         if (chunksize > 0) {
-            // Enviar el trozo leído
             if (httpd_resp_send_chunk(req, buffer, chunksize) != ESP_OK) {
                 fclose(f);
-                ESP_LOGE(TAG, "Error enviando chunk HTTP");
                 return ESP_FAIL;
             }
         }
     } while (chunksize != 0);
 
-    // 3. Cerrar archivo y terminar respuesta (chunk vacío)
     fclose(f);
     httpd_resp_send_chunk(req, NULL, 0);
     return ESP_OK;
 }
 
-// Definimos la ruta raíz "/"
 static const httpd_uri_t root_uri = {
     .uri       = "/",
     .method    = HTTP_GET,
@@ -62,60 +61,207 @@ static const httpd_uri_t root_uri = {
     .user_ctx  = NULL
 };
 
-/* --- INICIO DEL SERVIDOR --- */
+/* --- 2. HANDLER: CONTROL MANUAL (GET /api/relay) --- */
+static esp_err_t api_relay_handler(httpd_req_t *req)
+{
+    char* buf;
+    size_t buf_len;
+    char param_id[4] = "0";
+    char param_state[4] = "0";
 
+    buf_len = httpd_req_get_url_query_len(req) + 1;
+    if (buf_len > 1) {
+        buf = malloc(buf_len);
+        if (httpd_req_get_url_query_str(req, buf, buf_len) == ESP_OK) {
+            httpd_query_key_value(buf, "id", param_id, sizeof(param_id));
+            httpd_query_key_value(buf, "state", param_state, sizeof(param_state));
+        }
+        free(buf);
+    }
+
+    int relay_id = atoi(param_id);
+    int state_val = atoi(param_state);
+    io_set_relay_state(relay_id, (state_val == 1));
+
+    httpd_resp_send(req, "OK", HTTPD_RESP_USE_STRLEN);
+    return ESP_OK;
+}
+
+static const httpd_uri_t api_relay_uri = {
+    .uri       = "/api/relay",
+    .method    = HTTP_GET,
+    .handler   = api_relay_handler,
+    .user_ctx  = NULL
+};
+
+/* --- 3. HANDLER: GUARDAR EVENTOS (POST /api/events) --- */
+static esp_err_t api_events_post_handler(httpd_req_t *req)
+{
+    int total_len = req->content_len;
+    int cur_len = 0;
+    char *buf = ((char *)calloc(1, total_len + 1));
+    int received = 0;
+
+    if (total_len >= 10240) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "JSON muy grande");
+        return ESP_FAIL;
+    }
+
+    if (buf) {
+        while (cur_len < total_len) {
+            received = httpd_req_recv(req, buf + cur_len, total_len - cur_len);
+            if (received <= 0) {
+                free(buf);
+                return ESP_FAIL;
+            }
+            cur_len += received;
+        }
+        buf[total_len] = '\0';
+    } else {
+        return ESP_FAIL;
+    }
+
+    cJSON *root = cJSON_Parse(buf);
+    if (root == NULL) {
+        ESP_LOGE(TAG, "JSON Invalido");
+        free(buf);
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Bad JSON");
+        return ESP_FAIL;
+    }
+
+    int array_size = cJSON_GetArraySize(root);
+    ESP_LOGI(TAG, "Guardando %d eventos...", array_size);
+
+    for (int i = 0; i < array_size && i < MAX_EVENTOS; i++) {
+        cJSON *item = cJSON_GetArrayItem(root, i);
+        
+        cJSON *active = cJSON_GetObjectItem(item, "active");
+        if (cJSON_IsBool(active)) mis_eventos[i].activo = cJSON_IsTrue(active);
+
+        // HORA INICIO
+        cJSON *t_start = cJSON_GetObjectItem(item, "start");
+        if (cJSON_IsString(t_start) && t_start->valuestring) {
+            sscanf(t_start->valuestring, "%d:%d", 
+                   (int*)&mis_eventos[i].h_inicio, (int*)&mis_eventos[i].m_inicio);
+        }
+
+        // HORA FIN
+        cJSON *t_end = cJSON_GetObjectItem(item, "end");
+        if (cJSON_IsString(t_end) && t_end->valuestring) {
+            sscanf(t_end->valuestring, "%d:%d", 
+                   (int*)&mis_eventos[i].h_fin, (int*)&mis_eventos[i].m_fin);
+        }
+
+        // PISTA AUDIO
+        cJSON *track = cJSON_GetObjectItem(item, "track");
+        if (cJSON_IsNumber(track)) {
+            mis_eventos[i].track_id = (uint8_t)track->valueint;
+        }
+
+        // RELES
+        cJSON *relays = cJSON_GetObjectItem(item, "relays");
+        if (cJSON_IsArray(relays)) {
+            for (int r = 0; r < 4; r++) {
+                cJSON *r_val = cJSON_GetArrayItem(relays, r);
+                if (cJSON_IsBool(r_val)) {
+                    mis_eventos[i].relays[r] = cJSON_IsTrue(r_val);
+                }
+            }
+        }
+    }
+
+    // Guardar permanentemente
+    storage_save_events(mis_eventos, MAX_EVENTOS);
+
+    cJSON_Delete(root);
+    free(buf);
+    httpd_resp_send(req, "Guardado OK", HTTPD_RESP_USE_STRLEN);
+    return ESP_OK;
+}
+
+static const httpd_uri_t api_events_uri = {
+    .uri       = "/api/events",
+    .method    = HTTP_POST,
+    .handler   = api_events_post_handler,
+    .user_ctx  = NULL
+};
+
+/* --- 4. HANDLER: SINCRONIZAR RELOJ (POST /api/time) --- */
+static esp_err_t api_time_post_handler(httpd_req_t *req)
+{
+    char content[100];
+    size_t recv_size = MIN(req->content_len, sizeof(content));
+
+    int ret = httpd_req_recv(req, content, recv_size);
+    if (ret <= 0) return ESP_FAIL;
+    content[ret] = '\0'; // Null-terminate
+
+    // Parseamos el JSON {"epoch": 1700000000}
+    cJSON *root = cJSON_Parse(content);
+    cJSON *epoch = cJSON_GetObjectItem(root, "epoch");
+    
+    if (cJSON_IsNumber(epoch)) {
+        struct timeval tv;
+        tv.tv_sec = (time_t)epoch->valuedouble; // Segundos desde 1970
+        tv.tv_usec = 0;
+        
+        // Ajustamos la Zona Horaria (Ej: Mexico Central -6h = -21600 seg)
+        // O mejor: El celular manda UTC y nosotros aplicamos el offset aquí o en JS.
+        // TRUCO SIMPLE: El celular mandará la hora local ya ajustada como si fuera UTC.
+        
+        settimeofday(&tv, NULL);
+        ESP_LOGI(TAG, "Hora sincronizada: %ld", tv.tv_sec);
+    }
+    
+    cJSON_Delete(root);
+    httpd_resp_send(req, "Time Sync OK", HTTPD_RESP_USE_STRLEN);
+    return ESP_OK;
+}
+
+// URI Definition
+static const httpd_uri_t api_time_uri = {
+    .uri       = "/api/time",
+    .method    = HTTP_POST,
+    .handler   = api_time_post_handler,
+    .user_ctx  = NULL
+};
+
+/* --- INICIO SERVIDOR --- */
 static httpd_handle_t server = NULL;
 
 void start_webserver(void)
 {
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.lru_purge_enable = true;
-    config.server_port = 80;
+    config.max_uri_handlers = 10; // Aumentamos por seguridad
+    config.stack_size = 8192;     // Aumentamos stack para procesar JSON
 
-    ESP_LOGI(TAG, "Iniciando Servidor HTTP...");
-
-    // Iniciar el servidor
     if (httpd_start(&server, &config) == ESP_OK) {
-        ESP_LOGI(TAG, "Registrando URI handlers...");
-        // Solo registramos la raíz (index.html)
         httpd_register_uri_handler(server, &root_uri);
-    } else {
-        ESP_LOGE(TAG, "Error al iniciar httpd");
+        httpd_register_uri_handler(server, &api_relay_uri);
+        httpd_register_uri_handler(server, &api_events_uri);
+httpd_register_uri_handler(server, &api_time_uri);   // <--- LA NUEVA
+        ESP_LOGI(TAG, "Servidor HTTP iniciado");
     }
 }
 
-/* --- WIFI AP SETUP (Igual que antes) --- */
-
+/* --- WIFI --- */
 static void wifi_event_handler(void* arg, esp_event_base_t event_base,
-                                    int32_t event_id, void* event_data)
-{
+                                    int32_t event_id, void* event_data) {
     if (event_id == WIFI_EVENT_AP_STACONNECTED) {
-        wifi_event_ap_staconnected_t* event = (wifi_event_ap_staconnected_t*) event_data;
-        ESP_LOGI(TAG, "Cliente conectado! MAC=" MACSTR ", ID=%d",
-                 MAC2STR(event->mac), event->aid);
-    } else if (event_id == WIFI_EVENT_AP_STADISCONNECTED) {
-        wifi_event_ap_stadisconnected_t* event = (wifi_event_ap_stadisconnected_t*) event_data;
-        ESP_LOGI(TAG, "Cliente desconectado. MAC=" MACSTR ", ID=%d",
-                 MAC2STR(event->mac), event->aid);
+        ESP_LOGI(TAG, "Cliente conectado");
     }
 }
 
 void wifi_init_softap(void)
 {
-    ESP_LOGI(TAG, "Iniciando modo Access Point...");
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     esp_netif_create_default_wifi_ap();
-
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
-
-    ESP_ERROR_CHECK(esp_event_handler_instance_register(WIFI_EVENT,
-                                                        ESP_EVENT_ANY_ID,
-                                                        &wifi_event_handler,
-                                                        NULL,
-                                                        NULL));
-
+    ESP_ERROR_CHECK(esp_event_handler_instance_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &wifi_event_handler, NULL, NULL));
+    
     wifi_config_t wifi_config = {
         .ap = {
             .ssid = ESP_WIFI_SSID,
@@ -123,19 +269,14 @@ void wifi_init_softap(void)
             .channel = ESP_WIFI_CHANNEL,
             .password = ESP_WIFI_PASS,
             .max_connection = MAX_STA_CONN,
-            .authmode = WIFI_AUTH_WPA_WPA2_PSK,
-            .pmf_cfg = { .required = false },
+            .authmode = WIFI_AUTH_WPA_WPA2_PSK
         },
     };
-
     if (strlen(ESP_WIFI_PASS) == 0) wifi_config.ap.authmode = WIFI_AUTH_OPEN;
-
+    
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_AP));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &wifi_config));
     ESP_ERROR_CHECK(esp_wifi_start());
-
-    ESP_LOGI(TAG, "WiFi iniciado. SSID:%s", ESP_WIFI_SSID);
     
-    // Arrancar el servidor web inmediatamente
     start_webserver();
 }

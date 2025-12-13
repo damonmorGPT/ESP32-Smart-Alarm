@@ -44,6 +44,8 @@ static void IRAM_ATTR gpio_isr_handler(void* arg)
     // Nota: Aquí no podemos usar printf/ESP_LOG porque crashea dentro de un ISR.
 }
 
+// ... (includes y defines anteriores igual) ...
+
 void io_driver_init(void)
 {
     ESP_LOGI(TAG, "Configurando IO Digital y PWM...");
@@ -57,20 +59,25 @@ void io_driver_init(void)
     io_conf.pull_up_en = 0;
     gpio_config(&io_conf);
 
+    // --- LIMPIEZA INICIAL: APAGAR TODOS LOS RELÉS ---
+    gpio_set_level(PIN_RELAY_1, 0);
+    gpio_set_level(PIN_RELAY_2, 0);
+    gpio_set_level(PIN_RELAY_3, 0);
+    gpio_set_level(PIN_RELAY_4, 0);
+    // ------------------------------------------------
+
     // 2. CONFIGURAR BOTON (Entrada con Interrupción)
     gpio_config_t btn_conf = {};
-    btn_conf.intr_type = GPIO_INTR_NEGEDGE; // Interrumpe al presionar (bajada)
+    btn_conf.intr_type = GPIO_INTR_NEGEDGE; 
     btn_conf.pin_bit_mask = (1ULL<<PIN_BUTTON_TOGGLE);
     btn_conf.mode = GPIO_MODE_INPUT;
-    btn_conf.pull_up_en = 1; // Pull-up interno para evitar ruido
+    btn_conf.pull_up_en = 1; 
     gpio_config(&btn_conf);
 
-    // Instalar servicio de interrupciones y añadir el manejador para el botón
     gpio_install_isr_service(0);
     gpio_isr_handler_add(PIN_BUTTON_TOGGLE, gpio_isr_handler, (void*) PIN_BUTTON_TOGGLE);
 
     // 3. CONFIGURAR PWM (LEDC) PARA LEDS
-    // A. Configurar el Timer
     ledc_timer_config_t ledc_timer = {
         .speed_mode       = LEDC_MODE,
         .timer_num        = LEDC_TIMER,
@@ -80,7 +87,6 @@ void io_driver_init(void)
     };
     ESP_ERROR_CHECK(ledc_timer_config(&ledc_timer));
 
-    // B. Configurar los 4 Canales
     for (int i = 0; i < LED_MAX_NUM; i++) {
         ledc_channel_config_t ledc_channel = {
             .speed_mode     = LEDC_MODE,
@@ -88,12 +94,14 @@ void io_driver_init(void)
             .timer_sel      = LEDC_TIMER,
             .intr_type      = LEDC_INTR_DISABLE,
             .gpio_num       = led_pins[i],
-            .duty           = 0, // Empiezan apagados
+            .duty           = 0, // <--- ESTO ASEGURA QUE INICIEN APAGADOS (PWM 0%)
             .hpoint         = 0
         };
         ESP_ERROR_CHECK(ledc_channel_config(&ledc_channel));
     }
 }
+
+// ... (resto de funciones set_led, set_relay igual) ...
 
 void io_set_led_intensity(led_color_t color, uint8_t duty_percent)
 {

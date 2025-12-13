@@ -66,3 +66,8 @@ void dfplayer_pause(void) {
 void dfplayer_resume(void) {
     send_cmd(DFPLAYER_CMD_PLAY, 0);
 }
+
+void dfplayer_stop(void)
+{
+    send_cmd(DFPLAYER_CMD_STOP, 0);
+}

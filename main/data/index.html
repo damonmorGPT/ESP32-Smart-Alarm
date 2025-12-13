@@ -3,45 +3,159 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Alarma Inteligente</title>
+    <title>Configuración Alarma</title>
     <style>
-        body { font-family: 'Segoe UI', sans-serif; background-color: #121212; color: #e0e0e0; text-align: center; padding: 20px; }
-        .card { background-color: #1e1e1e; border-radius: 12px; padding: 20px; margin: 10px auto; max-width: 400px; box-shadow: 0 4px 6px rgba(0,0,0,0.3); }
-        h1 { color: #bb86fc; }
-        .status { font-size: 1.2rem; margin-bottom: 20px; color: #03dac6; }
-        button { background-color: #3700b3; color: white; border: none; padding: 10px 20px; border-radius: 8px; font-size: 1rem; cursor: pointer; width: 100%; margin: 5px 0; transition: 0.3s; }
-        button:active { transform: scale(0.98); }
-        button.secondary { background-color: #2c2c2c; border: 1px solid #bb86fc; }
-        .relay-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+        body { font-family: 'Segoe UI', sans-serif; background-color: #121212; color: #e0e0e0; padding: 10px; text-align: center; }
+        .container { max-width: 600px; margin: 0 auto; }
+        
+        /* Tarjetas */
+        .card { background-color: #1e1e1e; border-radius: 12px; padding: 15px; margin-bottom: 20px; box-shadow: 0 4px 6px rgba(0,0,0,0.3); }
+        h2 { color: #bb86fc; margin-top: 0; }
+
+        /* Lista de Eventos */
+        .event-item { background: #2c2c2c; padding: 10px; margin: 8px 0; border-radius: 8px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; border-left: 4px solid #555; }
+        .event-item.active { border-left: 4px solid #03dac6; }
+
+        /* Inputs */
+        input[type="time"] { background: #333; border: 1px solid #555; color: #fff; padding: 5px; border-radius: 4px; font-size: 1.1rem; }
+        .toggle-switch { position: relative; display: inline-block; width: 40px; height: 20px; }
+        .toggle-switch input { opacity: 0; width: 0; height: 0; }
+        .slider { position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background-color: #555; transition: .4s; border-radius: 20px; }
+        .slider:before { position: absolute; content: ""; height: 16px; width: 16px; left: 2px; bottom: 2px; background-color: white; transition: .4s; border-radius: 50%; }
+        input:checked + .slider { background-color: #03dac6; }
+        input:checked + .slider:before { transform: translateX(20px); }
+
+        /* Botones de Relés pequeños */
+        .relay-selector { display: flex; gap: 5px; }
+        .r-btn { width: 30px; height: 30px; border-radius: 50%; border: 1px solid #777; background: transparent; color: #aaa; cursor: pointer; font-size: 0.8rem; display: flex; align-items: center; justify-content: center; }
+        .r-btn.on { background: #bb86fc; color: #000; border-color: #bb86fc; font-weight: bold; }
+
+        /* Botón Guardar */
+        .save-btn { background-color: #3700b3; color: white; border: none; padding: 15px 30px; border-radius: 50px; font-size: 1.2rem; cursor: pointer; width: 100%; margin-top: 10px; font-weight: bold; box-shadow: 0 4px 10px rgba(55, 0, 179, 0.4); }
+        .save-btn:active { transform: scale(0.98); }
     </style>
 </head>
 <body>
-    <div class="card">
-        <h1>🔔 Panel de Control</h1>
-        <div class="status" id="status-text">Conectado al ESP32</div>
-        
-        <h3>Control Manual</h3>
-        <div class="relay-grid">
-            <button onclick="toggleRelay(0)">Relé 1 (Luz)</button>
-            <button onclick="toggleRelay(1)">Relé 2 (Sirena)</button>
-            <button onclick="toggleRelay(2)">Relé 3</button>
-            <button onclick="toggleRelay(3)">Relé 4</button>
+    <div class="container">
+        <div class="card">
+            <h2>⏰ Mis Alarmas</h2>
+            <div id="events-list">Cargando...</div>
+            <button class="save-btn" onclick="saveAllEvents()">💾 GUARDAR CAMBIOS</button>
         </div>
-        
-        <br>
-        <button class="secondary" onclick="playTest()">🎵 Probar Audio</button>
+
+        <div class="card">
+            <h3>🛠️ Test Manual</h3>
+            <button onclick="fetch('/api/relay?id=0&state=1')" style="padding:10px; background:#333; color:white; border:none; border-radius:5px;">💡 Luz ON</button>
+            <button onclick="fetch('/api/relay?id=0&state=0')" style="padding:10px; background:#333; color:white; border:none; border-radius:5px;">🌑 Luz OFF</button>
+        </div>
     </div>
 
+    <style>
+        /* Agregamos estilo para input pequeño de track */
+        .track-input { width: 40px; background: #333; color: #fff; border: 1px solid #555; border-radius: 4px; padding: 5px; text-align: center; }
+    </style>
+
     <script>
-        // Aquí irá la lógica para hablar con el ESP32 (AJAX/Fetch)
-        function toggleRelay(id) {
-            console.log("Toggle Relé " + id);
-            // fetch('/api/relay?id=' + id + '&state=toggle');
+        // Estructura actualizada del evento en JS
+        let events = [
+            // id, active, start, end, track, relays[]
+            { id:0, active:true, start:"07:00", end:"08:00", track:1, relays:[true,false,false,false] },
+            { id:1, active:false, start:"14:00", end:"14:30", track:2, relays:[false,true,false,false] },
+            { id:2, active:false, start:"20:00", end:"23:00", track:0, relays:[true,true,true,true] }
+        ];
+
+        function syncTimeWithESP() {
+            // Obtenemos la hora actual en segundos (Epoch)
+            // Nota: Usamos hora local del celular directamente
+            // Date.now() da UTC. Para engañar al ESP32 y que tenga hora local:
+            const d = new Date();
+            const localEpoch = Math.floor(d.getTime() / 1000) - (d.getTimezoneOffset() * 60);
+
+            console.log("Sincronizando hora...", localEpoch);
+
+            fetch('/api/time', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ epoch: localEpoch })
+            })
+            .then(res => {
+                if(res.ok) {
+                    document.getElementById('status-text').innerText = "✅ Sincronizado: " + d.toLocaleTimeString();
+                    document.getElementById('status-text').style.color = "#03dac6";
+                }
+            });
         }
-        function playTest() {
-            console.log("Play Test");
-            // fetch('/api/audio/test');
+
+        function renderEvents() {
+            const container = document.getElementById('events-list');
+            container.innerHTML = '';
+
+            events.forEach((ev, index) => {
+                let relayButtons = '';
+                for(let r=0; r<4; r++) {
+                    let isOn = ev.relays[r] ? 'on' : '';
+                    // Nota: Pasamos 'index' y 'r'
+                    relayButtons += `<div class="r-btn ${isOn}" onclick="toggleRelay(${index}, ${r})">${r+1}</div>`;
+                }
+
+                const html = `
+                    <div class="event-item ${ev.active ? 'active' : ''}">
+                        <div style="display:flex; flex-direction:column; gap:5px;">
+                            <label class="toggle-switch">
+                                <input type="checkbox" ${ev.active ? 'checked' : ''} onchange="updateField(${index}, 'active', this.checked)">
+                                <span class="slider"></span>
+                            </label>
+                        </div>
+
+                        <div style="display:flex; flex-direction:column; gap:2px;">
+                            <small style="color:#aaa">Inicio</small>
+                            <input type="time" value="${ev.start}" onchange="updateField(${index}, 'start', this.value)">
+                        </div>
+                        <div style="display:flex; flex-direction:column; gap:2px;">
+                            <small style="color:#aaa">Fin</small>
+                            <input type="time" value="${ev.end}" onchange="updateField(${index}, 'end', this.value)">
+                        </div>
+
+                        <div style="display:flex; flex-direction:column; gap:2px; align-items:center;">
+                            <small style="color:#aaa">🎵</small>
+                            <input type="number" class="track-input" min="0" max="255" value="${ev.track}" onchange="updateField(${index}, 'track', parseInt(this.value))">
+                        </div>
+
+                        <div class="relay-selector">
+                            ${relayButtons}
+                        </div>
+                    </div>
+                `;
+                container.innerHTML += html;
+            });
         }
+
+        // Función Genérica para actualizar campos
+        function updateField(index, field, value) {
+            events[index][field] = value;
+            if(field === 'active') renderEvents(); // Para actualizar color del borde
+        }
+
+        function toggleRelay(evtIndex, relayIndex) {
+            events[evtIndex].relays[relayIndex] = !events[evtIndex].relays[relayIndex];
+            renderEvents();
+        }
+
+        function saveAllEvents() {
+            console.log("Enviando:", JSON.stringify(events));
+            fetch('/api/events', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(events)
+            })
+            .then(res => {
+                if(res.ok) alert("¡Eventos Guardados!");
+                else alert("Error al guardar");
+            });
+        }
+
+        renderEvents();
+        syncTimeWithESP();
     </script>
 </body>
 </html>

@@ -9,15 +9,23 @@
 
 // --- MOVIMOS ESTA ESTRUCTURA AQUÍ PARA QUE SEA ACCESIBLE ---
 typedef struct {
-    char nombre[32];        
+    // 1. Estado General
     bool activo;            
-    uint8_t hora;           
-    uint8_t minuto;         
     
-    bool activar_relay[4];  
-    uint8_t pista_audio;    
-    uint8_t intensidad_leds[4]; 
-    uint16_t duracion_min;  
+    // 2. Intervalo de Tiempo
+    uint8_t h_inicio;       // Hora inicio (0-23)
+    uint8_t m_inicio;       // Minuto inicio (0-59)
+    uint8_t h_fin;          // Hora fin
+    uint8_t m_fin;          // Minuto fin
+    
+    // 3. Acciones a ejecutar durante ese tiempo
+    bool relays[4];         // Qué relés deben estar ON
+    uint8_t track_id;       // Qué pista de audio reproducir (0 = Silencio)
+    // (Opcional) Aquí podríamos agregar intensidad PWM si quisieras colores específicos por evento
+    // uint8_t pwm_color[4]; 
+    
+    // Relleno para alinear memoria (opcional, buena práctica)
+    uint8_t reserved;       
 } evento_t;
 // -----------------------------------------------------------
 
