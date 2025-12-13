@@ -1,0 +1,11 @@
+# Carpeta de compilación (pesa mucho y se regenera)
+/build/
+
+# Configuración del sdk (depende de cada PC)
+sdkconfig
+sdkconfig.old
+
+# Archivos de sistema/IDE
+.DS_Store
+.vscode/
+dist/
