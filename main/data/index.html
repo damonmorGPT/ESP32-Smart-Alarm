@@ -3,176 +3,275 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Configuración Alarma</title>
+    <title>Smart Alarm V2</title>
     <style>
-        body { font-family: 'Segoe UI', sans-serif; background-color: #121212; color: #e0e0e0; padding: 10px; text-align: center; }
-        .container { max-width: 600px; margin: 0 auto; }
+        :root { --primary: #bb86fc; --bg: #121212; --card: #1e1e1e; --text: #e0e0e0; --success: #03dac6; }
+        body { font-family: sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 10px; }
+        .hidden { display: none !important; }
         
-        /* Tarjetas */
-        .card { background-color: #1e1e1e; border-radius: 12px; padding: 15px; margin-bottom: 20px; box-shadow: 0 4px 6px rgba(0,0,0,0.3); }
-        h2 { color: #bb86fc; margin-top: 0; }
+        /* LOGIN */
+        #login-screen { position: fixed; top:0; left:0; width:100%; height:100%; background: var(--bg); z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+        input, select { background: #333; border: 1px solid #555; color: white; padding: 10px; border-radius: 5px; margin: 5px 0; width: 80%; }
+        button { background: var(--primary); border: none; padding: 10px 20px; border-radius: 20px; font-weight: bold; cursor: pointer; margin-top: 10px; }
+        
+        /* TABS */
+        .tabs { display: flex; justify-content: space-around; margin-bottom: 15px; background: var(--card); padding: 10px; border-radius: 10px; }
+        .tab-btn { background: none; border: none; color: #888; font-size: 1.1rem; }
+        .tab-btn.active { color: var(--primary); border-bottom: 2px solid var(--primary); }
 
-        /* Lista de Eventos */
-        .event-item { background: #2c2c2c; padding: 10px; margin: 8px 0; border-radius: 8px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; border-left: 4px solid #555; }
-        .event-item.active { border-left: 4px solid #03dac6; }
-
-        /* Inputs */
-        input[type="time"] { background: #333; border: 1px solid #555; color: #fff; padding: 5px; border-radius: 4px; font-size: 1.1rem; }
-        .toggle-switch { position: relative; display: inline-block; width: 40px; height: 20px; }
-        .toggle-switch input { opacity: 0; width: 0; height: 0; }
-        .slider { position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background-color: #555; transition: .4s; border-radius: 20px; }
-        .slider:before { position: absolute; content: ""; height: 16px; width: 16px; left: 2px; bottom: 2px; background-color: white; transition: .4s; border-radius: 50%; }
-        input:checked + .slider { background-color: #03dac6; }
-        input:checked + .slider:before { transform: translateX(20px); }
-
-        /* Botones de Relés pequeños */
-        .relay-selector { display: flex; gap: 5px; }
-        .r-btn { width: 30px; height: 30px; border-radius: 50%; border: 1px solid #777; background: transparent; color: #aaa; cursor: pointer; font-size: 0.8rem; display: flex; align-items: center; justify-content: center; }
-        .r-btn.on { background: #bb86fc; color: #000; border-color: #bb86fc; font-weight: bold; }
-
-        /* Botón Guardar */
-        .save-btn { background-color: #3700b3; color: white; border: none; padding: 15px 30px; border-radius: 50px; font-size: 1.2rem; cursor: pointer; width: 100%; margin-top: 10px; font-weight: bold; box-shadow: 0 4px 10px rgba(55, 0, 179, 0.4); }
-        .save-btn:active { transform: scale(0.98); }
+        /* CARDS */
+        .card { background: var(--card); padding: 15px; border-radius: 10px; margin-bottom: 15px; box-shadow: 0 4px 6px rgba(0,0,0,0.3); }
+        
+        /* DASHBOARD */
+        .clock-large { font-size: 3rem; text-align: center; color: var(--success); font-weight: bold; }
+        .next-evt { border-left: 3px solid var(--primary); padding-left: 10px; margin: 10px 0; background: #252525; padding: 8px; border-radius: 0 5px 5px 0; }
+        
+        /* CONFIG LIST */
+        .evt-item { background: #2c2c2c; padding: 10px; margin-bottom: 10px; border-radius: 8px; }
+        .evt-header { display: flex; justify-content: space-between; align-items: center; font-weight: bold; }
+        .days-selector { display: flex; gap: 5px; justify-content: center; margin: 5px 0; }
+        .day-chk { width: 30px; height: 30px; border-radius: 50%; border: 1px solid #555; display: flex; align-items: center; justify-content: center; font-size: 0.8rem; cursor: pointer; }
+        .day-chk.selected { background: var(--primary); color: black; border-color: var(--primary); }
+        
+        /* CONTROLS */
+        .row { display: flex; gap: 10px; align-items: center; }
+        .slider { width: 100%; }
     </style>
 </head>
 <body>
-    <div class="container">
-        <div class="card">
-            <h2>⏰ Mis Alarmas</h2>
-            <div id="events-list">Cargando...</div>
-            <button class="save-btn" onclick="saveAllEvents()">💾 GUARDAR CAMBIOS</button>
+
+    <!-- PANTALLA LOGIN -->
+    <div id="login-screen">
+        <h2>🔒 Acceso Seguro</h2>
+        <input type="text" id="user" placeholder="Usuario (Ej: Admin)">
+        <input type="password" id="pass" placeholder="Contraseña">
+        <button onclick="doLogin()">Ingresar</button>
+        <p style="margin-top:20px; font-size:0.8rem; color:#666;" onclick="skipLogin()">Ver Dashboard (Solo lectura)</p>
+    </div>
+
+    <!-- APP PRINCIPAL -->
+    <div id="app" class="hidden">
+        <div class="tabs">
+            <button class="tab-btn active" onclick="showTab('dash')">📊 Dash</button>
+            <button class="tab-btn" onclick="showTab('conf')">⚙️ Config</button>
+            <button class="tab-btn" onclick="showTab('audit')">📜 Audit</button>
         </div>
 
-        <div class="card">
-            <h3>🛠️ Test Manual</h3>
-            <button onclick="fetch('/api/relay?id=0&state=1')" style="padding:10px; background:#333; color:white; border:none; border-radius:5px;">💡 Luz ON</button>
-            <button onclick="fetch('/api/relay?id=0&state=0')" style="padding:10px; background:#333; color:white; border:none; border-radius:5px;">🌑 Luz OFF</button>
+        <!-- DASHBOARD -->
+        <div id="tab-dash">
+            <div class="card">
+                <div class="clock-large" id="sys-clock">--:--</div>
+                <div style="text-align: center; color:#888;">Hora del Dispositivo</div>
+            </div>
+
+            <div class="card">
+                <h3>🔊 Volumen Audio</h3>
+                <input type="range" min="0" max="30" value="15" class="slider" onchange="setVolume(this.value)">
+            </div>
+
+            <div class="card">
+                <h3>📅 Próximos Eventos</h3>
+                <div id="next-events-list">Cargando...</div>
+            </div>
+        </div>
+
+        <!-- CONFIGURACION -->
+        <div id="tab-conf" class="hidden">
+            <div class="card" style="text-align: right;">
+                <button onclick="saveAll()">💾 GUARDAR TODO</button>
+            </div>
+            <div id="config-list"></div>
+        </div>
+
+        <!-- AUDITORIA -->
+        <div id="tab-audit" class="hidden">
+            <div class="card">
+                <h3>Último Cambio</h3>
+                <p>Usuario: <strong id="aud-user">...</strong></p>
+                <p>Fecha: <span id="aud-date">...</span></p>
+            </div>
         </div>
     </div>
 
-    <style>
-        /* Agregamos estilo para input pequeño de track */
-        .track-input { width: 40px; background: #333; color: #fff; border: 1px solid #555; border-radius: 4px; padding: 5px; text-align: center; }
-    </style>
-
     <script>
-        // Estructura actualizada del evento en JS
-        let events = [
-            // id, active, start, end, track, relays[]
-            { id:0, active:true, start:"07:00", end:"08:00", track:1, relays:[true,false,false,false] },
-            { id:1, active:false, start:"14:00", end:"14:30", track:2, relays:[false,true,false,false] },
-            { id:2, active:false, start:"20:00", end:"23:00", track:0, relays:[true,true,true,true] }
-        ];
+        let EVENTS = []; // Memoria local
+        let SESSION = { token: null, role: 'viewer', user: 'Guest' };
+        const DAYS_LABELS = ['D','L','M','X','J','V','S'];
 
-        function syncTimeWithESP() {
-            // Obtenemos la hora actual en segundos (Epoch)
-            // Nota: Usamos hora local del celular directamente
-            // Date.now() da UTC. Para engañar al ESP32 y que tenga hora local:
-            const d = new Date();
-            const localEpoch = Math.floor(d.getTime() / 1000) - (d.getTimezoneOffset() * 60);
+        // --- INICIO ---
+        function init() {
+            syncTime();
+            loadEvents();
+            setInterval(updateClock, 1000);
+        }
 
-            console.log("Sincronizando hora...", localEpoch);
-
-            fetch('/api/time', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ epoch: localEpoch })
+        // --- LOGIN ---
+        function doLogin() {
+            const u = document.getElementById('user').value;
+            const p = document.getElementById('pass').value;
+            fetch('/api/login', {
+                method:'POST',
+                body: JSON.stringify({user:u, pass:p})
             })
-            .then(res => {
-                if(res.ok) {
-                    document.getElementById('status-text').innerText = "✅ Sincronizado: " + d.toLocaleTimeString();
-                    document.getElementById('status-text').style.color = "#03dac6";
-                }
+            .then(r => r.json())
+            .then(data => {
+                SESSION = data;
+                document.getElementById('login-screen').classList.add('hidden');
+                document.getElementById('app').classList.remove('hidden');
+                init();
+            })
+            .catch(() => alert("Credenciales Incorrectas"));
+        }
+
+        function skipLogin() {
+            document.getElementById('login-screen').classList.add('hidden');
+            document.getElementById('app').classList.remove('hidden');
+            init();
+        }
+
+        // --- DATA ---
+        function loadEvents() {
+            fetch('/api/events').then(r=>r.json()).then(data => {
+                EVENTS = data;
+                renderDash();
+                renderConfig();
+            });
+            fetch('/api/audit').then(r=>r.json()).then(data => {
+                document.getElementById('aud-user').innerText = data.user;
+                const d = new Date(data.ts * 1000);
+                document.getElementById('aud-date').innerText = d.toLocaleString();
             });
         }
 
-        function renderEvents() {
-            const container = document.getElementById('events-list');
-            container.innerHTML = '';
+        function syncTime() {
+            const now = Math.floor(Date.now() / 1000) - (new Date().getTimezoneOffset()*60);
+            fetch('/api/time', { method:'POST', body: JSON.stringify({epoch: now}) });
+        }
 
-            events.forEach((ev, index) => {
-                let relayButtons = '';
+        function setVolume(val) {
+            fetch('/api/volume?val='+val, {method:'POST'});
+        }
+
+        // --- RENDER DASHBOARD ---
+        function renderDash() {
+            // Calcular proximos eventos
+            const now = new Date();
+            const nowMins = now.getHours()*60 + now.getMinutes();
+            const today = now.getDay(); // 0-6
+
+            let activeEvts = EVENTS.filter(e => e.active && (e.days & (1<<today)));
+            
+            // Ordenar por hora (simple logic)
+            activeEvts.sort((a,b) => {
+                const mA = parseInt(a.start.split(':')[0])*60 + parseInt(a.start.split(':')[1]);
+                const mB = parseInt(b.start.split(':')[0])*60 + parseInt(b.start.split(':')[1]);
+                return mA - mB;
+            });
+
+            // Filtrar los que ya pasaron hoy (opcional, o mostrar los de mañana)
+            // Para simplificar, mostramos los siguientes en la lista del dia
+            let html = '';
+            activeEvts.slice(0,3).forEach(e => {
+                html += `<div class="next-evt">
+                            <strong>${e.start}</strong> - ${e.name}
+                         </div>`;
+            });
+            if(html === '') html = '<p>No hay más eventos hoy</p>';
+            document.getElementById('next-events-list').innerHTML = html;
+        }
+
+        function updateClock() {
+            const d = new Date();
+            document.getElementById('sys-clock').innerText = d.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
+        }
+
+        // --- RENDER CONFIG ---
+        function renderConfig() {
+            const container = document.getElementById('config-list');
+            container.innerHTML = '';
+            
+            if(SESSION.role !== 'admin') {
+                container.innerHTML = '<p style="text-align:center">Solo Admin puede editar</p>';
+                return;
+            }
+
+            EVENTS.forEach((ev, idx) => {
+                // Generar Selector de Dias
+                let daysHtml = '';
+                DAYS_LABELS.forEach((label, dIdx) => {
+                    const sel = (ev.days & (1<<dIdx)) ? 'selected' : '';
+                    daysHtml += `<div class="day-chk ${sel}" onclick="toggleDay(${idx}, ${dIdx})">${label}</div>`;
+                });
+
+                // Generar Reles
+                let relaysHtml = '';
                 for(let r=0; r<4; r++) {
-                    let isOn = ev.relays[r] ? 'on' : '';
-                    // Nota: Pasamos 'index' y 'r'
-                    relayButtons += `<div class="r-btn ${isOn}" onclick="toggleRelay(${index}, ${r})">${r+1}</div>`;
+                    const chk = ev.relays[r] ? 'checked' : '';
+                    relaysHtml += `R${r+1}<input type="checkbox" style="width:auto" ${chk} onchange="EVENTS[${idx}].relays[${r}] = this.checked"> `;
                 }
 
                 const html = `
-                    <div class="event-item ${ev.active ? 'active' : ''}">
-                        <div style="display:flex; flex-direction:column; gap:5px;">
-                            <label class="toggle-switch">
-                                <input type="checkbox" ${ev.active ? 'checked' : ''} onchange="updateField(${index}, 'active', this.checked)">
-                                <span class="slider"></span>
-                            </label>
-                        </div>
-
-                        <div style="display:flex; flex-direction:column; gap:2px;">
-                            <small style="color:#aaa">Inicio</small>
-                            <input type="time" value="${ev.start}" onchange="updateField(${index}, 'start', this.value)">
-                        </div>
-                        <div style="display:flex; flex-direction:column; gap:2px;">
-                            <small style="color:#aaa">Fin</small>
-                            <input type="time" value="${ev.end}" onchange="updateField(${index}, 'end', this.value)">
-                        </div>
-
-                        <div style="display:flex; flex-direction:column; gap:2px; align-items:center;">
-                            <small style="color:#aaa">🎵</small>
-                            <input type="number" class="track-input" min="0" max="255" value="${ev.track}" onchange="updateField(${index}, 'track', parseInt(this.value))">
-                        </div>
-
-                        <div class="relay-selector">
-                            ${relayButtons}
-                        </div>
+                <div class="evt-item">
+                    <div class="evt-header">
+                        <input type="text" value="${ev.name}" onchange="EVENTS[${idx}].name = this.value" style="width:50%">
+                        <label><input type="checkbox" style="width:auto" ${ev.active ? 'checked':''} onchange="EVENTS[${idx}].active = this.checked"> ON</label>
                     </div>
-                `;
+                    
+                    <div class="days-selector">${daysHtml}</div>
+                    
+                    <div class="row">
+                        Inicio <input type="time" value="${ev.start}" onchange="EVENTS[${idx}].start = this.value">
+                        Fin <input type="time" value="${ev.end}" onchange="EVENTS[${idx}].end = this.value">
+                    </div>
+
+                    <div class="row" style="margin-top:5px; background:#222; padding:5px; border-radius:5px;">
+                        🎵 Track: <input type="number" style="width:40px" value="${ev.track}" onchange="EVENTS[${idx}].track = parseInt(this.value)">
+                        | ${relaysHtml}
+                    </div>
+
+                    <div class="row" style="margin-top:5px;">
+                        💡 PWM Ch: 
+                        <select style="width:50px" onchange="EVENTS[${idx}].pwm_ch = parseInt(this.value)">
+                            <option value="-1" ${ev.pwm_ch==-1?'selected':''}>Off</option>
+                            <option value="0" ${ev.pwm_ch==0?'selected':''}>0</option>
+                            <option value="1" ${ev.pwm_ch==1?'selected':''}>1</option>
+                            <option value="2" ${ev.pwm_ch==2?'selected':''}>2</option>
+                            <option value="3" ${ev.pwm_ch==3?'selected':''}>3</option>
+                        </select>
+                        Duty: <input type="number" min="0" max="100" style="width:50px" value="${ev.pwm_val}" onchange="EVENTS[${idx}].pwm_val = parseInt(this.value)">%
+                    </div>
+                </div>`;
                 container.innerHTML += html;
             });
         }
 
-        // Función Genérica para actualizar campos
-        function updateField(index, field, value) {
-            events[index][field] = value;
-            if(field === 'active') renderEvents(); // Para actualizar color del borde
+        function toggleDay(evtIdx, dayIdx) {
+            EVENTS[evtIdx].days ^= (1 << dayIdx); // Toggle bit
+            renderConfig(); // Re-render para actualizar visualmente
         }
 
-        function toggleRelay(evtIndex, relayIndex) {
-            events[evtIndex].relays[relayIndex] = !events[evtIndex].relays[relayIndex];
-            renderEvents();
-        }
-
-        function saveAllEvents() {
-            const btn = document.querySelector('.save-btn');
-            const originalText = btn.innerText;
-            btn.innerText = "Guardando...";
-            btn.disabled = true;
-
+        function saveAll() {
+            if(SESSION.role !== 'admin') return alert("Sin permisos");
+            
             fetch('/api/events', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(events)
-            })
-            .then(res => {
-                if(res.ok) {
-                    btn.style.backgroundColor = "#03dac6"; // Verde éxito
-                    btn.innerText = "¡Guardado!";
-                } else {
-                    alert("Error al guardar");
-                }
-                setTimeout(() => {
-                    btn.style.backgroundColor = ""; // Reset color
-                    btn.innerText = originalText;
-                    btn.disabled = false;
-                }, 2000);
-            })
-            .catch(e => {
-                alert("Error de conexión");
-                btn.disabled = false;
+                headers: { 
+                    'X-Session-Token': SESSION.token,
+                    'X-User-Name': SESSION.user 
+                },
+                body: JSON.stringify(EVENTS)
+            }).then(r => {
+                if(r.ok) alert("Guardado OK");
+                else alert("Error al guardar");
             });
         }
 
-        renderEvents();
-        syncTimeWithESP();
+        function showTab(id) {
+            document.querySelectorAll('[id^="tab-"]').forEach(el => el.classList.add('hidden'));
+            document.getElementById('tab-'+id).classList.remove('hidden');
+            document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+            event.target.classList.add('active');
+        }
     </script>
 </body>
 </html>
