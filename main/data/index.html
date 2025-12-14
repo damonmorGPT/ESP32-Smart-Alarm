@@ -142,15 +142,32 @@
         }
 
         function saveAllEvents() {
-            console.log("Enviando:", JSON.stringify(events));
+            const btn = document.querySelector('.save-btn');
+            const originalText = btn.innerText;
+            btn.innerText = "Guardando...";
+            btn.disabled = true;
+
             fetch('/api/events', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(events)
             })
             .then(res => {
-                if(res.ok) alert("¡Eventos Guardados!");
-                else alert("Error al guardar");
+                if(res.ok) {
+                    btn.style.backgroundColor = "#03dac6"; // Verde éxito
+                    btn.innerText = "¡Guardado!";
+                } else {
+                    alert("Error al guardar");
+                }
+                setTimeout(() => {
+                    btn.style.backgroundColor = ""; // Reset color
+                    btn.innerText = originalText;
+                    btn.disabled = false;
+                }, 2000);
+            })
+            .catch(e => {
+                alert("Error de conexión");
+                btn.disabled = false;
             });
         }
 

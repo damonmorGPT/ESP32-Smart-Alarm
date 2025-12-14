@@ -4,48 +4,47 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "esp_err.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h" // Necesario para el Mutex
 
 #define MAX_EVENTOS 30
 
-// --- MOVIMOS ESTA ESTRUCTURA AQUÍ PARA QUE SEA ACCESIBLE ---
 typedef struct {
-    // 1. Estado General
-    bool activo;            
-    
-    // 2. Intervalo de Tiempo
-    uint8_t h_inicio;       // Hora inicio (0-23)
-    uint8_t m_inicio;       // Minuto inicio (0-59)
-    uint8_t h_fin;          // Hora fin
-    uint8_t m_fin;          // Minuto fin
-    
-    // 3. Acciones a ejecutar durante ese tiempo
-    bool relays[4];         // Qué relés deben estar ON
-    uint8_t track_id;       // Qué pista de audio reproducir (0 = Silencio)
-    // (Opcional) Aquí podríamos agregar intensidad PWM si quisieras colores específicos por evento
-    // uint8_t pwm_color[4]; 
-    
-    // Relleno para alinear memoria (opcional, buena práctica)
-    uint8_t reserved;       
+    bool activo;
+    uint8_t h_inicio;
+    uint8_t m_inicio;
+    uint8_t h_fin;
+    uint8_t m_fin;
+    bool relays[4];
+    uint8_t track_id;
+    uint8_t padding[2]; // Alineación de memoria (Best Practice para micros de 32 bits)
 } evento_t;
-// -----------------------------------------------------------
+
+// Cabecera del archivo para validar integridad
+typedef struct {
+    uint32_t magic;
+    uint32_t version;
+    uint32_t count;
+    uint32_t checksum; // Opcional, pero recomendado
+} file_header_t;
 
 /**
- * @brief Inicializa el sistema de archivos SPIFFS
+ * @brief Inicializa el SPIFFS y el Mutex de datos
  */
 esp_err_t storage_init(void);
 
 /**
- * @brief Guarda todos los eventos en la memoria flash (archivo .bin)
- * @param eventos Puntero al array de eventos
- * @param cantidad Número de eventos a guardar (usualmente 30)
+ * @brief Obtiene el Mutex para acceder a los eventos de forma segura.
+ * @note DEBE liberarse con storage_release_mutex()
  */
-esp_err_t storage_save_events(evento_t *eventos, size_t cantidad);
+bool storage_take_mutex(TickType_t wait_time);
 
 /**
- * @brief Carga los eventos desde la memoria flash
- * @param eventos Puntero al array donde se escribirán los datos
- * @param cantidad Tamaño del array
+ * @brief Libera el Mutex
  */
+void storage_release_mutex(void);
+
+esp_err_t storage_save_events(evento_t *eventos, size_t cantidad);
 esp_err_t storage_load_events(evento_t *eventos, size_t cantidad);
 
 #endif // STORAGE_MANAGER_H

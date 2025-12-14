@@ -12,9 +12,10 @@
 #include "esp_mac.h"
 #include "esp_http_server.h"
 #include "io_driver.h"
-#include "cJSON.h"             // <--- Necesario para leer el JSON
-#include "storage_manager.h"   // <--- Necesario para la estructura evento_t
-#include <sys/time.h> // <--- Necesario para settimeofday
+#include "cJSON.h"
+#include "storage_manager.h"
+#include "hardware_defs.h" // Importante: Definiciones de pines centralizadas
+#include <sys/time.h>
 
 static const char *TAG = "WEB_SERVER";
 
@@ -23,16 +24,15 @@ static const char *TAG = "WEB_SERVER";
 #define ESP_WIFI_CHANNEL   1
 #define MAX_STA_CONN       4
 
-// Importamos la variable global definida en main.c
-// IMPORTANTE: En main.c debes quitar la palabra "static" de esta variable
+// Variable global externa (definida en main.c)
 extern evento_t mis_eventos[MAX_EVENTOS];
 
 /* --- 1. HANDLER: SERVIR HTML (GET /) --- */
-static esp_err_t root_get_handler(httpd_req_t *req)
+static esp_err_t root_get_handler(httpd_req_t *req) // <--- CORREGIDO: *req
 {
     FILE* f = fopen("/spiffs/index.html", "r");
     if (f == NULL) {
-        ESP_LOGE(TAG, "No se encuentra index.html");
+        ESP_LOGE(TAG, "No se encuentra index.html en SPIFFS");
         httpd_resp_send_404(req);
         return ESP_FAIL;
     }
@@ -62,9 +62,9 @@ static const httpd_uri_t root_uri = {
 };
 
 /* --- 2. HANDLER: CONTROL MANUAL (GET /api/relay) --- */
-static esp_err_t api_relay_handler(httpd_req_t *req)
+static esp_err_t api_relay_handler(httpd_req_t *req) // <--- CORREGIDO: *req
 {
-    char* buf;
+    char* buf; // <--- CORREGIDO: char* buf
     size_t buf_len;
     char param_id[4] = "0";
     char param_state[4] = "0";
@@ -81,6 +81,8 @@ static esp_err_t api_relay_handler(httpd_req_t *req)
 
     int relay_id = atoi(param_id);
     int state_val = atoi(param_state);
+    
+    // Usamos la función del driver para controlar el hardware
     io_set_relay_state(relay_id, (state_val == 1));
 
     httpd_resp_send(req, "OK", HTTPD_RESP_USE_STRLEN);
@@ -104,6 +106,7 @@ static esp_err_t api_events_post_handler(httpd_req_t *req)
 
     if (total_len >= 10240) {
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "JSON muy grande");
+        free(buf);
         return ESP_FAIL;
     }
 
@@ -129,53 +132,84 @@ static esp_err_t api_events_post_handler(httpd_req_t *req)
         return ESP_FAIL;
     }
 
-    int array_size = cJSON_GetArraySize(root);
-    ESP_LOGI(TAG, "Guardando %d eventos...", array_size);
+    // 1. Crear una copia temporal de los eventos actuales
+    evento_t temp_eventos[MAX_EVENTOS];
+    
+    // Leemos el estado actual de forma segura (usando Mutex)
+    if (storage_take_mutex(pdMS_TO_TICKS(1000))) {
+        memcpy(temp_eventos, mis_eventos, sizeof(mis_eventos));
+        storage_release_mutex();
+    } else {
+        memset(temp_eventos, 0, sizeof(temp_eventos));
+    }
 
+    int array_size = cJSON_GetArraySize(root);
+    ESP_LOGI(TAG, "Procesando %d eventos...", array_size);
+
+    // 2. Actualizar la copia temporal con los datos del JSON
     for (int i = 0; i < array_size && i < MAX_EVENTOS; i++) {
         cJSON *item = cJSON_GetArrayItem(root, i);
         
-        cJSON *active = cJSON_GetObjectItem(item, "active");
-        if (cJSON_IsBool(active)) mis_eventos[i].activo = cJSON_IsTrue(active);
+        // Obtenemos el ID si viene en el JSON, sino usamos el índice
+        int target_idx = i;
+        cJSON *j_id = cJSON_GetObjectItem(item, "id");
+        if (cJSON_IsNumber(j_id) && j_id->valueint < MAX_EVENTOS) {
+            target_idx = j_id->valueint;
+        }
 
-        // HORA INICIO
+        // Actualizamos campos en la copia temporal
+        cJSON *active = cJSON_GetObjectItem(item, "active");
+        if (cJSON_IsBool(active)) temp_eventos[target_idx].activo = cJSON_IsTrue(active);
+
         cJSON *t_start = cJSON_GetObjectItem(item, "start");
         if (cJSON_IsString(t_start) && t_start->valuestring) {
             sscanf(t_start->valuestring, "%d:%d", 
-                   (int*)&mis_eventos[i].h_inicio, (int*)&mis_eventos[i].m_inicio);
+                   (int*)&temp_eventos[target_idx].h_inicio, (int*)&temp_eventos[target_idx].m_inicio);
         }
 
-        // HORA FIN
         cJSON *t_end = cJSON_GetObjectItem(item, "end");
         if (cJSON_IsString(t_end) && t_end->valuestring) {
             sscanf(t_end->valuestring, "%d:%d", 
-                   (int*)&mis_eventos[i].h_fin, (int*)&mis_eventos[i].m_fin);
+                   (int*)&temp_eventos[target_idx].h_fin, (int*)&temp_eventos[target_idx].m_fin);
         }
 
-        // PISTA AUDIO
         cJSON *track = cJSON_GetObjectItem(item, "track");
         if (cJSON_IsNumber(track)) {
-            mis_eventos[i].track_id = (uint8_t)track->valueint;
+            temp_eventos[target_idx].track_id = (uint8_t)track->valueint;
         }
 
-        // RELES
         cJSON *relays = cJSON_GetObjectItem(item, "relays");
         if (cJSON_IsArray(relays)) {
             for (int r = 0; r < 4; r++) {
                 cJSON *r_val = cJSON_GetArrayItem(relays, r);
                 if (cJSON_IsBool(r_val)) {
-                    mis_eventos[i].relays[r] = cJSON_IsTrue(r_val);
+                    temp_eventos[target_idx].relays[r] = cJSON_IsTrue(r_val);
                 }
             }
         }
     }
 
-    // Guardar permanentemente
-    storage_save_events(mis_eventos, MAX_EVENTOS);
+    // 3. Guardar en Memoria Flash (Persistencia)
+    esp_err_t save_ret = storage_save_events(temp_eventos, MAX_EVENTOS);
+
+    if (save_ret == ESP_OK) {
+        // 4. Actualizar la Variable Global (RAM) de forma Segura
+        if (storage_take_mutex(pdMS_TO_TICKS(1000))) {
+            memcpy(mis_eventos, temp_eventos, sizeof(mis_eventos));
+            storage_release_mutex();
+            ESP_LOGI(TAG, "Configuración actualizada en RAM y Flash exitosamente");
+            httpd_resp_send(req, "Guardado OK", HTTPD_RESP_USE_STRLEN);
+        } else {
+            ESP_LOGE(TAG, "Error: No se pudo obtener Mutex para actualizar RAM");
+            httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Busy");
+        }
+    } else {
+        ESP_LOGE(TAG, "Error guardando en Flash");
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Flash Error");
+    }
 
     cJSON_Delete(root);
     free(buf);
-    httpd_resp_send(req, "Guardado OK", HTTPD_RESP_USE_STRLEN);
     return ESP_OK;
 }
 
@@ -194,23 +228,17 @@ static esp_err_t api_time_post_handler(httpd_req_t *req)
 
     int ret = httpd_req_recv(req, content, recv_size);
     if (ret <= 0) return ESP_FAIL;
-    content[ret] = '\0'; // Null-terminate
+    content[ret] = '\0'; 
 
-    // Parseamos el JSON {"epoch": 1700000000}
     cJSON *root = cJSON_Parse(content);
     cJSON *epoch = cJSON_GetObjectItem(root, "epoch");
     
     if (cJSON_IsNumber(epoch)) {
         struct timeval tv;
-        tv.tv_sec = (time_t)epoch->valuedouble; // Segundos desde 1970
+        tv.tv_sec = (time_t)epoch->valuedouble; 
         tv.tv_usec = 0;
-        
-        // Ajustamos la Zona Horaria (Ej: Mexico Central -6h = -21600 seg)
-        // O mejor: El celular manda UTC y nosotros aplicamos el offset aquí o en JS.
-        // TRUCO SIMPLE: El celular mandará la hora local ya ajustada como si fuera UTC.
-        
         settimeofday(&tv, NULL);
-        ESP_LOGI(TAG, "Hora sincronizada: %ld", tv.tv_sec);
+        ESP_LOGI(TAG, "Hora sincronizada: %lld", (long long)tv.tv_sec);
     }
     
     cJSON_Delete(root);
@@ -218,7 +246,6 @@ static esp_err_t api_time_post_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
-// URI Definition
 static const httpd_uri_t api_time_uri = {
     .uri       = "/api/time",
     .method    = HTTP_POST,
@@ -233,23 +260,25 @@ void start_webserver(void)
 {
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.lru_purge_enable = true;
-    config.max_uri_handlers = 10; // Aumentamos por seguridad
-    config.stack_size = 8192;     // Aumentamos stack para procesar JSON
+    config.max_uri_handlers = 10;
+    config.stack_size = 8192; // Stack amplio para procesar JSON
 
     if (httpd_start(&server, &config) == ESP_OK) {
         httpd_register_uri_handler(server, &root_uri);
         httpd_register_uri_handler(server, &api_relay_uri);
         httpd_register_uri_handler(server, &api_events_uri);
-httpd_register_uri_handler(server, &api_time_uri);   // <--- LA NUEVA
+        httpd_register_uri_handler(server, &api_time_uri);
         ESP_LOGI(TAG, "Servidor HTTP iniciado");
     }
 }
 
-/* --- WIFI --- */
-static void wifi_event_handler(void* arg, esp_event_base_t event_base,
+/* --- WIFI AP --- */
+static void wifi_event_handler(void* arg, esp_event_base_t event_base, // <--- CORREGIDO: void* arg
                                     int32_t event_id, void* event_data) {
     if (event_id == WIFI_EVENT_AP_STACONNECTED) {
-        ESP_LOGI(TAG, "Cliente conectado");
+        wifi_event_ap_staconnected_t* event = (wifi_event_ap_staconnected_t*) event_data;
+        ESP_LOGI(TAG, "Cliente conectado: "MACSTR", AID=%d",
+                 MAC2STR(event->mac), event->aid);
     }
 }
 
