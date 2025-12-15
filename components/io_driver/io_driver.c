@@ -1,5 +1,5 @@
 #include "io_driver.h"
-#include "hardware_defs.h" // Ahora sí lo encontrará
+#include "hardware_defs.h"
 #include "driver/gpio.h"
 #include "driver/ledc.h"
 #include "freertos/FreeRTOS.h"
@@ -26,7 +26,7 @@ void io_driver_init(void) {
     gpio_config_t io_conf = {};
     io_conf.intr_type = GPIO_INTR_DISABLE;
     io_conf.mode = GPIO_MODE_OUTPUT;
-    io_conf.pin_bit_mask = RELAY_PIN_MASK; // Usamos la definición de hardware_defs.h
+    io_conf.pin_bit_mask = RELAY_PIN_MASK;
     io_conf.pull_down_en = 0;
     io_conf.pull_up_en = 0;
     gpio_config(&io_conf);
@@ -75,7 +75,12 @@ void io_driver_init(void) {
 void io_set_led_intensity(led_color_t color, uint8_t duty_percent) {
     if (color >= LED_MAX_NUM) return;
     if (duty_percent > 100) duty_percent = 100;
+    
     uint32_t duty = (duty_percent * 8191) / 100; // 8191 es 2^13 - 1
+    
+    // --- AQUÍ ESTÁ EL LOG FALTANTE ---
+    ESP_LOGI(TAG, "PWM Canal %d -> %d%%", color, duty_percent);
+    
     ledc_set_duty(LEDC_MODE, led_channels[color], duty);
     ledc_update_duty(LEDC_MODE, led_channels[color]);
 }
